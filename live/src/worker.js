@@ -8,9 +8,9 @@
 //   accent     southward field (Bz < 0), when it can couple with Earth's and drive aurora
 //
 //   GET /art.svg?theme=light|dark
-//   GET /dance.svg?theme=light|dark   the waggle dance, see dance.js
+//   GET /cat.svg                      the cat clock, see cat.js
 import { DurableObject } from "cloudflare:workers";
-import { dance, hive } from "./dance.js";
+import { cat, contributions } from "./cat.js";
 
 const USER = "TangoBeee";
 const W = 880, H = 400, M = 48; // canvas + margin
@@ -34,9 +34,14 @@ export class Editions extends DurableObject {
     await this.ctx.storage.put("n", n);
     return n;
   }
-  // last good GitHub data for the dance
-  async recall() { return this.ctx.storage.get("hive"); }
-  async remember(value) { await this.ctx.storage.put("hive", value); }
+  // contribution calendar, checked every ten minutes; keeps the last answer if GitHub fails
+  async days() {
+    const old = await this.ctx.storage.get("days");
+    if (old && Date.now() - old.checked < 600000) return old.days;
+    const days = (await contributions().catch(() => null)) || old?.days;
+    if (days) await this.ctx.storage.put("days", { days, checked: Date.now() });
+    return days;
+  }
 }
 
 // ======================================================================================
@@ -238,10 +243,10 @@ function render(edition, field, wind, theme) {
 </svg>`;
 }
 
-function offline(theme, message = "the spacecraft are quiet right now — the field will be drawn on your next visit") {
+function offline(theme) {
   const { muted } = THEMES[theme];
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="${FONT}">
-<text x="${W / 2}" y="${H / 2}" text-anchor="middle" font-size="11" fill="${muted}">${message}</text></svg>`;
+<text x="${W / 2}" y="${H / 2}" text-anchor="middle" font-size="11" fill="${muted}">the spacecraft are quiet right now — the field will be drawn on your next visit</text></svg>`;
 }
 
 const svg = (body) => new Response(body, {
@@ -256,9 +261,9 @@ export default {
   async fetch(req, env) {
     const url = new URL(req.url);
     const theme = url.searchParams.get("theme") === "dark" ? "dark" : "light";
-    if (url.pathname === "/dance.svg") {
-      const data = await hive(env.EDITIONS.get(env.EDITIONS.idFromName("hive")), env.GITHUB_TOKEN);
-      return svg(data.days ? dance(data, theme) : offline(theme, "the bee is out foraging — it will dance on your next visit"));
+    if (url.pathname === "/cat.svg") {
+      const days = await env.EDITIONS.get(env.EDITIONS.idFromName("cat")).days().catch(() => null);
+      return svg(cat({ days, moon: moonPhase(Date.now()) }));
     }
     if (url.pathname !== "/art.svg") return Response.redirect(`https://github.com/${USER}`, 302);
     const [field, wind] = await Promise.all([magneticField().catch(() => null), solarWindSpeed().catch(() => null)]);
